@@ -410,6 +410,25 @@ function upHtml(u) {
     + `<p class="muted small">条件: ${esc(u.条件)}。土台の一覧 ${esc(u.土台.作成日)}作成・${fmt(u.土台.社数, 0)}社(${esc(u.土台.決算データ)})。</p>`;
 }
 
+// 出来高水準の増加: 3営業日以上つづけて、出来高がその前の50営業日の平均の1.5倍以上(新しく3日目の銘柄が上)
+function volLevelHtml(v) {
+  if (!v) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const cols = [
+    { label: "日数", html: (x) => `<span class="${x.連続日数 === 3 ? "up" : ""}">${fmt(x.連続日数, 0)}日${x.連続日数 === 3 ? " 新" : ""}</span>` },
+    { label: "期間の騰落", html: (x) => chg(x.期間の騰落率, 1) },
+    { label: "最新日", html: (x) => `${fmt(x.最新日の倍率, 1)}倍` },
+    { label: "20日平均", html: (x) => `${fmt(x["20日平均売買代金_億円"], 0)}億` },
+  ];
+  const split = v.一覧.filter((x) => x.分割).map((x) => `${stockName(x.コード, x.銘柄名)}(${esc(x.分割)})`).join("、");
+  const out = (v.除外 || []).map((x) => stockName(x.コード, x.銘柄名)).join("、");
+  return stockTable(limited("vlevel", v.一覧, 20), cols, 6, (x) => (x.貸借 ? ' data-badge="貸借"' : ""))
+    + moreButton("vlevel", 20, v.一覧.length)
+    + (split ? `<p class="muted small">分割・併合あり(加味して判定): ${split}</p>` : "")
+    + (out ? `<p class="muted small">分割の疑いで除外: ${out}</p>` : "")
+    + `<p class="muted small">日数 = 出来高が基準の1.5倍以上で続いている営業日数(3日目は「新」)。期間の騰落 = 続き始める前の日の終値から最新日の終値まで。最新日 = 最新日の出来高 ÷ 基準。</p>`
+    + `<p class="muted small">条件: ${esc(v.条件)}。</p>`;
+}
+
 function renderEvening() {
   const e = state.data.evening;
   if (!e) return `<div class="card empty">夜のデータがまだありません。</div>`;
@@ -516,6 +535,7 @@ function renderEvening() {
       e.明日の空売り ? `${e.明日の空売り.一覧.length + (e.明日の空売り_ギャップ?.一覧.length ?? 0)}銘柄` : ""),
     card("明日の買い候補(決算後急落)", buyHtml(e.明日の買い_決算), e.明日の買い_決算 ? `${e.明日の買い_決算.一覧.length}銘柄` : ""),
     card("上方修正の先回り(引けで買い)", upHtml(e.上方修正の先回り), e.上方修正の先回り ? `${e.上方修正の先回り.一覧.length}銘柄` : ""),
+    card("出来高水準の増加(3日以上)", volLevelHtml(e.出来高水準の増加), e.出来高水準の増加 ? `${e.出来高水準の増加.一覧.length}銘柄` : ""),
     card("指数", quoteRows(idx), e.対象日 ? dayLabel(e.対象日) : ""),
     card("地合い(東証全体)", breadth),
     card("業種別 騰落率", sectorHtml),
