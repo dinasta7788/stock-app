@@ -19,7 +19,7 @@ const state = {
   loadErrors: [],
   lastLoad: 0,
   tab: null,
-  ui: { kind: "すべて", mover: "値上がり率", top30: "代金", candle: "連続陽線", sectorSort: "前日比", sectorsAll: false, flowAll: false, upMiss: false, more: {} },
+  ui: { kind: "すべて", mover: "値上がり率", top30: "代金", candle: "連続陽線", sectorSort: "前日比", sectorsAll: false, flowAll: false, upMiss: false, maCand: false, more: {} },
 };
 
 const $ = (s) => document.querySelector(s);
@@ -144,6 +144,11 @@ function renderNotices() {
   for (const x of evening?.明日の売り_決算 || []) {
     const [, mo, da] = String(x.売る日).split("-").map(Number);
     list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けで売却` });
+  }
+  // 75日線タッチ: 次の営業日が売る日の保有(マクロが買った株)
+  for (const x of evening?.["75日線タッチ"]?.明日売る || []) {
+    const [, mo, da] = String(x.売る日).split("-").map(Number);
+    list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けで売却(75日線)` });
   }
   // 朝・夜のデータが今日の分になっていなければ、その場で収集を動かすボタンを出す
   const stale = staleMode();
@@ -410,6 +415,26 @@ function upHtml(u) {
     + `<p class="muted small">条件: ${esc(u.条件)}。土台の一覧 ${esc(u.土台.作成日)}作成・${fmt(u.土台.社数, 0)}社(${esc(u.土台.決算データ)})。</p>`;
 }
 
+// 75日線タッチの買い: 15:25に判定して引けで現物を買い、20営業日後の引けで売る。買った・持っている銘柄は自動売買のマクロの記録
+function maHtml(m) {
+  if (!m) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const yen = (v) => (isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: 1 }) : "—");
+  const man = (v) => (isNum(v) ? `${v > 0 ? "+" : ""}${Math.round(v).toLocaleString("ja-JP")}円` : "—");
+  const bought = m.今日買った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${fmt(x.株数, 0)}株 @${yen(x.買値)} → <b>${md(x.売る日)}売り</b></span></div>`).join("");
+  const sold = m.今日売った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${yen(x.買値)} → ${yen(x.売値)} ${chg(x["損益率_pct"], 2)} <span class="${cls(x["損益_円"])}">${man(x["損益_円"])}</span></span></div>`).join("");
+  const hold = m.保有.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${md(x.買った日)}買い ${yen(x.買値)} → 終値${yen(x.終値)} ${chg(x.損益率, 2)} <span class="muted">${md(x.売る日)}売り</span></span></div>`).join("");
+  const total = m.保有.reduce((s, x) => s + (isNum(x.損益_円) ? x.損益_円 : 0), 0);
+  const cand = state.ui.maCand ? m.候補.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val muted small">安値${signed(x["75日線との差"], 1, "%")}・タッチの目安 ${yen(x.タッチの目安_下)}〜${yen(x.タッチの目安_上)}</span></div>`).join("") : "";
+  return `<div class="sub-title">今日買った銘柄</div>` + (bought || `<div class="empty">なし</div>`)
+    + (sold ? `<div class="sub-title">今日売った銘柄</div>` + sold : "")
+    + `<div class="sub-title">持っている銘柄${m.保有.length ? `(${m.保有.length}銘柄・含み損益 <span class="${cls(total)}">${man(total)}</span>)` : ""}</div>` + (hold || `<div class="empty">なし</div>`)
+    + `<div class="sub-title">${md(m.判定日)}の${esc(m.判定時刻)}に判定する候補 ${m.候補.length}銘柄</div>`
+    + (m.候補.length ? `<button class="more" data-toggle="maCand">${state.ui.maCand ? "候補を閉じる" : "候補を見る(75日線に近い順)"}</button>${cand}` : `<div class="empty">なし</div>`)
+    + (m.前に買ったので除外?.length ? `<p class="muted small">前に買ってから10営業日たっていないので外した: ${m.前に買ったので除外.map((x) => stockName(x.コード, x.銘柄名)).join("、")}</p>` : "")
+    + `<p class="muted small">${md(m.判定日)}の${esc(m.判定時刻)}に、安値が75日線の±1%以内・実体の下端が75日線以上(ヒゲだけでタッチ)・下ヒゲが値幅の1/2以上・現在値6,000円以下なら、引け(引成)で現物を買い、${fmt(m.持つ営業日, 0)}営業日後の引けで売る(${md(m.判定日)}に買えば${md(m.売る日)}売り)。タッチの目安は、今日と同じ終値なら、の75日線の±1%。買った・持っている銘柄は自動売買の記録(${esc(m.保有の更新 || "まだなし")})。過去の検証(2022/8〜2026/11)では243回・20日後 平均+3.39%・中央値+3.00%・勝率63%。</p>`
+    + `<p class="muted small">条件: ${esc(m.条件)}。</p>`;
+}
+
 // 出来高水準の増加: 3営業日以上つづけて、出来高がその前の50営業日の平均の1.5倍以上(新しく3日目の銘柄が上)
 function volLevelHtml(v) {
   if (!v) return `<div class="empty">次の夜の収集から表示されます。</div>`;
@@ -535,6 +560,7 @@ function renderEvening() {
       e.明日の空売り ? `${e.明日の空売り.一覧.length + (e.明日の空売り_ギャップ?.一覧.length ?? 0)}銘柄` : ""),
     card("明日の買い候補(決算後急落)", buyHtml(e.明日の買い_決算), e.明日の買い_決算 ? `${e.明日の買い_決算.一覧.length}銘柄` : ""),
     card("上方修正の先回り(引けで買い)", upHtml(e.上方修正の先回り), e.上方修正の先回り ? `${e.上方修正の先回り.一覧.length}銘柄` : ""),
+    card("75日線タッチ(引けで買い)", maHtml(e["75日線タッチ"]), e["75日線タッチ"] ? `保有${e["75日線タッチ"].保有.length}銘柄` : ""),
     card("出来高水準の増加(3日以上)", volLevelHtml(e.出来高水準の増加), e.出来高水準の増加 ? `${e.出来高水準の増加.一覧.length}銘柄` : ""),
     card("指数", quoteRows(idx), e.対象日 ? dayLabel(e.対象日) : ""),
     card("地合い(東証全体)", breadth),
