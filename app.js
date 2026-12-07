@@ -150,6 +150,11 @@ function renderNotices() {
     const [, mo, da] = String(x.売る日).split("-").map(Number);
     list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けで売却(75日線)` });
   }
+  // 高値挑戦の本線: 次の営業日が売る日の保有(マクロが買った株)
+  for (const x of evening?.高値挑戦?.明日売る || []) {
+    const [, mo, da] = String(x.売る日).split("-").map(Number);
+    list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けで売却(高値挑戦)` });
+  }
   // 朝・夜のデータが今日の分になっていなければ、その場で収集を動かすボタンを出す
   const stale = staleMode();
   if (stale) list.push({ run: stale, text: `${MODE_LABEL[stale]}のデータがまだ今日の分になっていません。` });
@@ -435,6 +440,26 @@ function maHtml(m) {
     + `<p class="muted small">条件: ${esc(m.条件)}。</p>`;
 }
 
+// 高値挑戦の本線: 1年来高値の3%下に届いた日×出来高5〜10倍×プライムを、翌営業日の寄りで買い、挑戦の日から20営業日後の大引けで売る
+function takaneHtml(m) {
+  if (!m) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const yen = (v) => (isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: 1 }) : "—");
+  const man = (v) => (isNum(v) ? `${v > 0 ? "+" : ""}${Math.round(v).toLocaleString("ja-JP")}円` : "—");
+  const bought = m.今日買った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${fmt(x.株数, 0)}株 @${yen(x.買値)} → <b>${md(x.売る日)}売り</b></span></div>`).join("");
+  const sold = m.今日売った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${yen(x.買値)} → ${yen(x.売値)} ${chg(x["損益率_pct"], 2)} <span class="${cls(x["損益_円"])}">${man(x["損益_円"])}</span></span></div>`).join("");
+  const hold = m.保有.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${md(x.買った日)}買い ${yen(x.買値)} → 終値${yen(x.終値)} ${chg(x.損益率, 2)} <span class="muted">${md(x.売る日)}売り</span></span></div>`).join("");
+  const total = m.保有.reduce((s, x) => s + (isNum(x.損益_円) ? x.損益_円 : 0), 0);
+  const cand = m.候補.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">出来高${fmt(x.出来高倍率, 1)}倍・前20日${signed(x.前20日の上昇率, 1, "%")}${x.高値を超えた ? "・高値超え" : ""} <span class="muted">終値${yen(x.終値)}</span></span></div>`).join("");
+  return `<div class="sub-title">${md(m.買う日)}の寄りで買う候補 ${m.候補.length}銘柄</div>` + (cand || `<div class="empty">なし</div>`)
+    + `<div class="sub-title">今日買った銘柄</div>` + (bought || `<div class="empty">なし</div>`)
+    + (sold ? `<div class="sub-title">今日売った銘柄</div>` + sold : "")
+    + `<div class="sub-title">持っている銘柄${m.保有.length ? `(${m.保有.length}銘柄・含み損益 <span class="${cls(total)}">${man(total)}</span>)` : ""}</div>` + (hold || `<div class="empty">なし</div>`)
+    + (m.株価が上限超え?.length ? `<p class="muted small">条件に合ったが終値が6,000円を超えるので買わない: ${m.株価が上限超え.map((x) => `${stockName(x.コード, x.銘柄名)}(${yen(x.終値)}円)`).join("、")}</p>` : "")
+    + (m.出来高が範囲外?.length ?`<p class="muted small">今日の挑戦の日だが出来高が5〜10倍でないので買わない: ${m.出来高が範囲外.map((x) => `${stockName(x.コード, x.銘柄名)}(${fmt(x.出来高倍率, 1)}倍)`).join("、")}</p>` : "")
+    + `<p class="muted small">${md(m.買う日)}の寄りで成行の現物買い、挑戦の日(${md(m.挑戦の日)})から${fmt(m.持つ営業日, 0)}営業日後の${md(m.売る日)}の大引けで売る。損切りなし。終値6,000円超は買わない。お金が足りないときは、前20日の上昇率が高い順に、現物の買付余力の範囲で買う。買った・持っている銘柄は自動売買の記録(${esc(m.保有の更新 || "まだなし")})。過去の検証(翌日の寄りで買い)では本番2022/10〜2026/11 443回 平均+2.06%(t1.7)・確かめ2011〜2021 651回 +2.48%(t3.7)。</p>`
+    + `<p class="muted small">条件: ${esc(m.条件)}。</p>`;
+}
+
 // 出来高水準の増加: 3営業日以上つづけて、出来高がその前の50営業日の平均の1.5倍以上(新しく3日目の銘柄が上)
 function volLevelHtml(v) {
   if (!v) return `<div class="empty">次の夜の収集から表示されます。</div>`;
@@ -561,6 +586,7 @@ function renderEvening() {
     card("明日の買い候補(決算後急落)", buyHtml(e.明日の買い_決算), e.明日の買い_決算 ? `${e.明日の買い_決算.一覧.length}銘柄` : ""),
     card("上方修正の先回り(引けで買い)", upHtml(e.上方修正の先回り), e.上方修正の先回り ? `${e.上方修正の先回り.一覧.length}銘柄` : ""),
     card("75日線タッチ(引けで買い)", maHtml(e["75日線タッチ"]), e["75日線タッチ"] ? `保有${e["75日線タッチ"].保有.length}銘柄` : ""),
+    card("高値挑戦の本線(翌日の寄りで買い)", takaneHtml(e.高値挑戦), e.高値挑戦 ? `候補${e.高値挑戦.候補.length}・保有${e.高値挑戦.保有.length}銘柄` : ""),
     card("出来高水準の増加(3日以上)", volLevelHtml(e.出来高水準の増加), e.出来高水準の増加 ? `${e.出来高水準の増加.一覧.length}銘柄` : ""),
     card("指数", quoteRows(idx), e.対象日 ? dayLabel(e.対象日) : ""),
     card("地合い(東証全体)", breadth),
