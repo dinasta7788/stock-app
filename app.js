@@ -19,7 +19,8 @@ const state = {
   loadErrors: [],
   lastLoad: 0,
   tab: null,
-  ui: { kind: "すべて", mover: "値上がり率", top30: "代金", candle: "連続陽線", sectorSort: "前日比", sectorsAll: false, flowAll: false, upMiss: false, maCand: false, more: {} },
+  ui: { kind: "すべて", mover: "値上がり率", top30: "代金", candle: "連続陽線", sectorSort: "前日比", sectorsAll: false, flowAll: false, upMiss: false, maCand: false, more: {},
+        jiaiP: "90日", jiaiHide: {} },
 };
 
 const $ = (s) => document.querySelector(s);
@@ -479,6 +480,149 @@ function volLevelHtml(v) {
     + `<p class="muted small">条件: ${esc(v.条件)}。</p>`;
 }
 
+// ---------- 地合いグラフ(夜タブの一番上) ----------
+// PC の「地合いグラフ」と同じ中身。指数と市場ごとの等金額の指数を、選んだ期間の最初の日=100 として並べる。
+// グラフを指でなぞると、その日の値を「読み取り」欄に出す
+const JIAI_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7"];
+const JIAI_PERIODS = ["90日", "1か月", "6か月", "1年", "3年", "全部"];
+const JIAI_W = 360, JIAI_M = { l: 32, r: 8, t: 6, b: 18 };
+let jiaiCtx = null;   // なぞったときに使う、描いたグラフの情報
+
+function jiaiRange(dates, p) {
+  const N = dates.length;
+  if (p === "全部" || N < 3) return [0, N - 1];
+  const f = new Date(todayIso() + "T00:00:00");
+  if (p === "90日") f.setDate(f.getDate() - 90);
+  else if (p === "1か月") f.setMonth(f.getMonth() - 1);
+  else if (p === "6か月") f.setMonth(f.getMonth() - 6);
+  else if (p === "1年") f.setFullYear(f.getFullYear() - 1);
+  else if (p === "3年") f.setFullYear(f.getFullYear() - 3);
+  const iso = `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-${String(f.getDate()).padStart(2, "0")}`;
+  const s = dates.findIndex((d) => d >= iso);
+  return [s < 0 ? N - 2 : Math.min(s, N - 2), N - 1];
+}
+function jiaiTicks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+function jiaiFrame(H, s, e, dates, yt, lo, hi, ref, dash) {
+  const M = JIAI_M, pw = JIAI_W - M.l - M.r, ph = H - M.t - M.b;
+  const x = (i) => M.l + (e === s ? 0 : (i - s) / (e - s) * pw);
+  const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * ph;
+  let h = "";
+  for (const v of yt) h += `<line x1="${M.l}" x2="${JIAI_W - M.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${M.l - 4}" y="${y(v) + 3.5}" text-anchor="end">${v}</text>`;
+  if (ref != null) h += `<line x1="${M.l}" x2="${JIAI_W - M.r}" y1="${y(ref)}" y2="${y(ref)}" style="stroke:var(--jaxis);stroke-width:1.2"${dash ? ' stroke-dasharray="4 4"' : ""}/>`;
+  h += `<line x1="${M.l}" x2="${JIAI_W - M.r}" y1="${M.t + ph}" y2="${M.t + ph}" style="stroke:var(--jaxis)"/>`;
+  // 月の目盛り(期間が長いほど間引く)
+  const months = Math.max(1, Math.round((e - s) / 21)), every = months > 30 ? 12 : months > 14 ? 3 : months > 7 ? 2 : 1;
+  let prev = dates[s].slice(0, 7), lastX = -99;
+  for (let i = s + 1; i <= e; i++) {
+    const ym = dates[i].slice(0, 7);
+    if (ym === prev) continue;
+    prev = ym;
+    const m = Number(ym.slice(5, 7));
+    if ((m - 1) % every !== 0 || x(i) - lastX < 34) continue;
+    lastX = x(i);
+    const lab = every === 12 ? `${ym.slice(0, 4)}年` : m === 1 ? `${ym.slice(2, 4)}年1月` : `${m}月`;
+    h += `<line x1="${x(i)}" x2="${x(i)}" y1="${M.t + ph}" y2="${M.t + ph + 3}" style="stroke:var(--jaxis)"/><text x="${x(i)}" y="${H - 5}" text-anchor="middle">${lab}</text>`;
+  }
+  return { x, y, h, ph, pw };
+}
+function jiaiPath(vals, s, e, x, y, base) {
+  let d = "", pen = false;
+  for (let i = s; i <= e; i++) {
+    const v = vals[i];
+    if (v == null) { pen = false; continue; }
+    d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(base ? v / base * 100 : v).toFixed(1)}`;
+    pen = true;
+  }
+  return d;
+}
+function jiaiHtml(g) {
+  jiaiCtx = null;
+  if (!g?.dates?.length) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const dates = g.dates, [s, e] = jiaiRange(dates, state.ui.jiaiP), hide = state.ui.jiaiHide;
+  const pct = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+  const all = g.series.map((x, k) => {
+    let b = null;
+    for (let i = s; i <= e; i++) if (x.vals[i] != null) { b = x.vals[i]; break; }
+    return { x, k, b };
+  });
+  const legend = `<div class="jlegend">${all.map((o) => {
+    const last = o.x.vals[e], ch = o.b && last != null ? (last / o.b - 1) * 100 : null;
+    return `<button class="jchip" data-jhide="${esc(o.x.key)}" aria-pressed="${!hide[o.x.key]}"><span class="sw" style="background:var(${JIAI_COLORS[o.k]})"></span>${esc(o.x.name)}<span class="v">${ch == null ? "" : pct(ch)}</span></button>`;
+  }).join("")}</div>`;
+  const vis = all.filter((o) => !hide[o.x.key] && o.b);
+  // 上: 指数と等金額の指数(最初の日=100)
+  let lo = 100, hi = 100;
+  for (const o of vis) for (let i = s; i <= e; i++) { const v = o.x.vals[i]; if (v != null) { lo = Math.min(lo, v / o.b * 100); hi = Math.max(hi, v / o.b * 100); } }
+  const pad = (hi - lo) * 0.06 || 1;
+  lo -= pad; hi += pad;
+  const H1 = 230, f1 = jiaiFrame(H1, s, e, dates, jiaiTicks(lo, hi, 5), lo, hi, 100, false);
+  const main = f1.h + vis.map((o) => `<path d="${jiaiPath(o.x.vals, s, e, f1.x, f1.y, o.b)}" fill="none" style="stroke:var(${JIAI_COLORS[o.k]});stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round"/>`).join("");
+  // 中: 75日線より上の割合
+  const H2 = 120, f2 = jiaiFrame(H2, s, e, dates, [0, 25, 50, 75, 100], 0, 100, 50, true);
+  const ab = f2.h + `<path d="${jiaiPath(g.above75, s, e, f2.x, f2.y)}" fill="none" style="stroke:var(--jmark);stroke-width:1.8;stroke-linejoin:round"/>`;
+  // (1年来の安値を付けた銘柄の数のグラフは、ユーザーの指示で出さない。2026-12-12)
+  jiaiCtx = { g, s, e, vis, frames: { main: f1, ab: f2 } };
+  const svg = (id, H, body, label) => `<svg data-jiai="${id}" viewBox="0 0 ${JIAI_W} ${H}" role="img" aria-label="${label}">${body}<g class="jh"></g></svg>`;
+  return `<div class="jiai">`
+    + chips("jiaiP", JIAI_PERIODS, state.ui.jiaiP)
+    + `<p class="muted small">${md(dates[s])} を100として ${md(dates[e])} までの動き(${e - s}営業日)。凡例を押すと線を出し入れでき、数字はこの期間の騰落率。</p>`
+    + legend
+    + svg("main", H1, main, "指数と市場ごとの等金額の指数の折れ線グラフ")
+    + `<div class="jread" id="jiai-read">${jiaiReadHtml(e)}</div>`
+    + `<div class="jsub">75日線より上にある銘柄の割合(%)</div><p class="muted small">低いほど地合いが悪い(2022/10〜の月末では だいたい45〜65%)。破線は50%。</p>`
+    + svg("ab", H2, ab, "75日線より上にある銘柄の割合")
+    + `<p class="muted small">グラフを横になぞると、その日の値が上の読み取り欄に出ます。等金額 = その市場の銘柄(前日までの180日平均の売買代金1億円以上、対象${fmt(g.universe, 0)}銘柄)を毎日同じ金額ずつに持ち直した場合の動き。大型100 = プライムの売買代金上位100。TOPIX・日経平均・グロース250指数は連動するETF(1306・1321・2516)の値で代用。市場区分は今の区分。</p>`
+    + `</div>`;
+}
+function jiaiReadHtml(i) {
+  const c = jiaiCtx;
+  if (!c) return "";
+  const { g } = c;
+  let h = `<div class="d">${g.dates[i].replaceAll("-", "/")}</div>`;
+  for (const o of c.vis) {
+    const v = o.x.vals[i];
+    if (v == null) continue;
+    const r = v / o.b * 100;
+    h += `<div class="r"><span class="sw" style="background:var(${JIAI_COLORS[o.k]})"></span><span class="n">${esc(o.x.name)}</span><span class="val">${r.toFixed(1)}(<span class="${cls(r - 100)}">${r >= 100 ? "+" : ""}${(r - 100).toFixed(1)}%</span>)</span></div>`;
+  }
+  h += `<hr><div class="r"><span class="n">75日線より上の銘柄</span><span class="val">${fmt(g.above75[i], 1)}%</span></div>`;  return h;
+}
+function jiaiHover(i) {
+  const c = jiaiCtx;
+  if (!c) return;
+  for (const svg of document.querySelectorAll("svg[data-jiai]")) {
+    const id = svg.dataset.jiai, f = c.frames[id], xx = f.x(i).toFixed(1);
+    let h = `<line x1="${xx}" x2="${xx}" y1="${JIAI_M.t}" y2="${JIAI_M.t + f.ph}" style="stroke:var(--muted)"/>`;
+    if (id === "main") {
+      for (const o of c.vis) {
+        const v = o.x.vals[i];
+        if (v != null) h += `<circle cx="${xx}" cy="${f.y(v / o.b * 100).toFixed(1)}" r="3.5" style="fill:var(${JIAI_COLORS[o.k]});stroke:var(--card);stroke-width:1.5"/>`;
+      }
+    } else if (id === "ab" && c.g.above75[i] != null) {
+      h += `<circle cx="${xx}" cy="${f.y(c.g.above75[i]).toFixed(1)}" r="3.5" style="fill:var(--jmark);stroke:var(--card);stroke-width:1.5"/>`;
+    }
+    svg.querySelector(".jh").innerHTML = h;
+  }
+  const read = $("#jiai-read");
+  if (read) read.innerHTML = jiaiReadHtml(i);
+}
+function jiaiPointer(ev) {
+  const svg = ev.target.closest?.("svg[data-jiai]");
+  if (!svg || !jiaiCtx) return;
+  const c = jiaiCtx, r = svg.getBoundingClientRect();
+  const px = (ev.clientX - r.left) / r.width * JIAI_W;
+  const i = Math.round(c.s + (px - JIAI_M.l) / c.frames.main.pw * (c.e - c.s));
+  jiaiHover(Math.max(c.s, Math.min(c.e, i)));
+}
+document.addEventListener("pointerdown", jiaiPointer);
+document.addEventListener("pointermove", jiaiPointer);
+
 function renderEvening() {
   const e = state.data.evening;
   if (!e) return `<div class="card empty">夜のデータがまだありません。</div>`;
@@ -579,6 +723,7 @@ function renderEvening() {
   const asia = quoteRows(e.アジア) + (jgb ? `<div class="row${jgb.グラフ ? " tap" : ""}"${tapAttr(jgb.グラフ, "日本10年債利回り(%)")}><span class="name">日本10年債利回り <span class="muted small">${esc(md(jgb.日付))}</span></span><span class="val">${fmt(jgb.利回り, 3)}%</span>${chg(jgb.前日差, 3, "")}</div>` : "");
 
   return [
+    card("地合いグラフ", jiaiHtml(e.地合いグラフ), e.地合いグラフ ? `${md(e.地合いグラフ.dates.at(-1))}まで` : ""),
     card("明日の空売り銘柄",
       `<div class="sub-title">① 5日連続陽線のあと</div>` + shortHtml(e.明日の空売り)
       + `<div class="sub-title">② 高値から連続陰線のあと</div>` + gapHtml(e.明日の空売り_ギャップ),
@@ -982,6 +1127,7 @@ document.addEventListener("click", (ev) => {
   if (t.dataset.chip) { state.ui[t.dataset.chip] = t.dataset.value; state.ui.more = {}; return render(); }
   if (t.dataset.more) { state.ui.more[t.dataset.more] = true; return render(); }
   if (t.dataset.toggle) { state.ui[t.dataset.toggle] = !state.ui[t.dataset.toggle]; return render(); }
+  if (t.dataset.jhide) { const h = state.ui.jiaiHide; h[t.dataset.jhide] = !h[t.dataset.jhide]; return render(); }
 });
 
 $("#reload").addEventListener("click", loadAll);
