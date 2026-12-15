@@ -452,6 +452,21 @@ function nikkariHtml(m) {
     + `<p class="muted small">条件: ${esc(m.条件)}。売る値段は前日終値×1.02を値段の刻みに切り上げ。</p>`;
 }
 
+// 急騰回転の空売り: 急騰(+10%×出来高3倍×代金3億)で回転率40%以上×時価総額300億未満の貸借銘柄を、翌営業日の寄りで制度信用で空売りし、4営業日目の大引けで買い戻す(自動売買)
+function kaitenHtml(m) {
+  if (!m) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const yen = (v) => (isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: 1 }) : "—");
+  const line = (x, note) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)} <span class="muted small">${esc(x.市場 || "")}</span></span>`
+    + `<span class="val small">回転率<b>${fmt(x.回転率, 0)}%</b>・時価総額${fmt(x.時価総額_億円, 0)}億 <span class="muted">終値${yen(x.終値)} ${signed(x.前日比率, 1, "%")}・出来高${fmt(x.出来高倍率, 1)}倍・代金${fmt(x.売買代金_億円, 1)}億${note ? "・" + esc(note) : ""}</span></span></div>`;
+  const cand = m.候補.map((x) => line(x, "")).join("");
+  const other = (m.条件の一部だけ || []).map((x) => line(x, x.理由)).join("");
+  return `<div class="sub-title">${md(m.空売りの日)}の寄りで空売りする候補 ${m.候補.length}銘柄</div>` + (cand || `<div class="empty">なし</div>`)
+    + (other ? `<div class="sub-title">回転率・時価総額は合うが売らない銘柄</div>` + other : "")
+    + (m.株数が分からない?.length ? `<p class="muted small">株数が分からず調べられなかった急騰: ${m.株数が分からない.map((x) => stockName(x.コード, x.銘柄名)).join("、")}</p>` : "")
+    + `<p class="muted small">${md(m.空売りの日)}の寄りで成行の制度信用の空売り(自動売買)。9時の気配がストップ高・ストップ安なら取り消す。日証金の申込停止の銘柄は売らない(朝に確かめる)。空売りの日を1日目として${fmt(m.持つ営業日, 0)}営業日目の${md(m.買い戻す日)}の大引けで買い戻す(引けがストップ高で買い戻せなければ翌朝の寄り)。損切りなし。過去の検証(2022/1〜2026/12)は87回 平均+6.24%・中央値+6.16%・勝率76%・最悪-31.3%。</p>`
+    + `<p class="muted small">条件: ${esc(m.条件)}。株数は発行済−自己株(EDINETの有価証券報告書など、${esc(m.株数の更新 || "—")}更新)。</p>`;
+}
+
 // 高値挑戦の本線: 1年来高値の3%下に届いた日×出来高5〜10倍×プライムを、翌営業日の寄りで買い、挑戦の日から20営業日後の大引けで売る
 function takaneHtml(m) {
   if (!m) return `<div class="empty">次の夜の収集から表示されます。</div>`;
@@ -736,6 +751,7 @@ function renderEvening() {
   return [
     card("地合いグラフ", jiaiHtml(e.地合いグラフ), e.地合いグラフ ? `${md(e.地合いグラフ.dates.at(-1))}まで` : ""),
     card("日帰り空売り(寄りで売り・大引けで買い戻し)", nikkariHtml(e.日帰り空売り), e.日帰り空売り ? `候補${e.日帰り空売り.候補.length}銘柄` : ""),
+    card("急騰回転の空売り(寄りで売り・4日目の引けで買い戻し)", kaitenHtml(e.急騰回転の空売り), e.急騰回転の空売り ? `候補${e.急騰回転の空売り.候補.length}銘柄` : ""),
     card("明日の空売り銘柄",
       `<div class="sub-title">① 5日連続陽線のあと</div>` + shortHtml(e.明日の空売り)
       + `<div class="sub-title">② 高値から連続陰線のあと</div>` + gapHtml(e.明日の空売り_ギャップ),
