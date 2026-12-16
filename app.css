@@ -89,6 +89,9 @@ main { padding: 4px 16px 16px; }
 .row:first-of-type { border-top: 0; }
 .row .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .val { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+/* 2段の行: 1段目に銘柄名、2段目に長い説明(折り返す)。説明が長いと銘柄名が押しつぶされるのを防ぐ */
+.row.two { flex-wrap: wrap; row-gap: 2px; }
+.row.two .val { flex: 1 1 100%; white-space: normal; text-align: left; }
 .row .chg { font-variant-numeric: tabular-nums; text-align: right; min-width: 70px; white-space: nowrap; }
 .up { color: var(--up); }
 .down { color: var(--down); }
