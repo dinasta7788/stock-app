@@ -346,7 +346,7 @@ function shortHtml(s) {
       <div class="item-title muted small">5日で${signed(x["5日間上昇率"], 1, "%")}・出来高${fmt(x.出来高倍率, 1)}倍・上ひげ${fmt(x.上ひげ率, 1)}%・20日平均${fmt(x["20日平均売買代金_億円"], 0)}億${x.貸借 === null ? "・貸借は未確認" : ""}</div>
     </div>`).join("");
   return (list || `<div class="empty">該当なし</div>`)
-    + `<p class="muted small">寄りが範囲の外なら見送り。損切りは寄り値×${(1 + s.損切り率 / 100).toFixed(2)}の逆指値で、左は中心付近で寄ったとき、右は終値で寄ったときの値段。損切りしなければ大引けで買い戻す。夜間の先物は気にしない。</p>`
+    + `<p class="muted small">寄りが範囲の外なら見送り。損切りは寄り値×${(1 + s.損切り率 / 100).toFixed(2)}の逆指値で、左は中心付近で寄ったとき、右は終値で寄ったときの値段。損切りしなければ大引けで買い戻す。夜間の先物は気にしない。地合い(地合いグラフの「75日線より上」の割合、前の営業日)が80%以上の朝は空売りしない。</p>`
     + `<p class="muted small">条件: ${esc(s.条件)}。</p>`;
 }
 
@@ -477,7 +477,8 @@ function takaneHtml(m) {
   const hold = m.保有.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">${md(x.買った日)}買い ${yen(x.買値)} → 終値${yen(x.終値)} ${chg(x.損益率, 2)} <span class="muted">${md(x.売る日)}売り</span></span></div>`).join("");
   const total = m.保有.reduce((s, x) => s + (isNum(x.損益_円) ? x.損益_円 : 0), 0);
   const cand = m.候補.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span><span class="val small">出来高${fmt(x.出来高倍率, 1)}倍・前20日${signed(x.前20日の上昇率, 1, "%")}${x.高値を超えた ? "・高値超え" : ""} <span class="muted">終値${yen(x.終値)}</span></span></div>`).join("");
-  return `<div class="sub-title">${md(m.買う日)}の寄りで買う候補 ${m.候補.length}銘柄</div>` + (cand || `<div class="empty">なし</div>`)
+  return `<p class="small"><b>2026/12/19 から新しい買いは停止中</b>(2024/8以降は大当たりの上位5%を除くと平均±0で、大当たり頼みのため)。持っている銘柄は売る日に自動で売る。</p>`
+    + `<div class="sub-title">${md(m.買う日)}の候補 ${m.候補.length}銘柄(停止中なので買わない)</div>` + (cand || `<div class="empty">なし</div>`)
     + `<div class="sub-title">今日買った銘柄</div>` + (bought || `<div class="empty">なし</div>`)
     + (sold ? `<div class="sub-title">今日売った銘柄</div>` + sold : "")
     + `<div class="sub-title">持っている銘柄${m.保有.length ? `(${m.保有.length}銘柄・含み損益 <span class="${cls(total)}">${man(total)}</span>)` : ""}</div>` + (hold || `<div class="empty">なし</div>`)
@@ -759,7 +760,7 @@ function renderEvening() {
     card("明日の買い候補(決算後急落)", buyHtml(e.明日の買い_決算), e.明日の買い_決算 ? `${e.明日の買い_決算.一覧.length}銘柄` : ""),
     card("上方修正の先回り(引けで買い)", upHtml(e.上方修正の先回り), e.上方修正の先回り ? `${e.上方修正の先回り.一覧.length}銘柄` : ""),
     card("75日線タッチ(引けで買い)", maHtml(e["75日線タッチ"]), e["75日線タッチ"] ? `保有${e["75日線タッチ"].保有.length}銘柄` : ""),
-    card("高値挑戦の本線(翌日の寄りで買い)", takaneHtml(e.高値挑戦), e.高値挑戦 ? `候補${e.高値挑戦.候補.length}・保有${e.高値挑戦.保有.length}銘柄` : ""),
+    card("高値挑戦の本線(新しい買いは停止中)", takaneHtml(e.高値挑戦), e.高値挑戦 ? `候補${e.高値挑戦.候補.length}・保有${e.高値挑戦.保有.length}銘柄` : ""),
     card("出来高水準の増加(3日以上)", volLevelHtml(e.出来高水準の増加), e.出来高水準の増加 ? `${e.出来高水準の増加.一覧.length}銘柄` : ""),
     card("指数", quoteRows(idx), e.対象日 ? dayLabel(e.対象日) : ""),
     card("地合い(東証全体)", breadth),
