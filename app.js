@@ -151,6 +151,11 @@ function renderNotices() {
     const [, mo, da] = String(x.売る日).split("-").map(Number);
     list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けで売却(75日線)` });
   }
+  // 下で買う: 次の営業日が売る日の保有(指値に届かなければ大引けで売る)
+  for (const x of evening?.下で買う?.明日売る || []) {
+    const [, mo, da] = String(evening.下で買う.買う日).split("-").map(Number);
+    list.push({ sell: true, text: `${x.コード} ${x.銘柄名}　${mo}月${da}日の大引けまでに売却(下で買う・${String(x.手法) === "5" ? "A" : "B"})` });
+  }
   // 朝・夜のデータが今日の分になっていなければ、その場で収集を動かすボタンを出す
   const stale = staleMode();
   if (stale) list.push({ run: stale, text: `${MODE_LABEL[stale]}のデータがまだ今日の分になっていません。` });
@@ -434,6 +439,31 @@ function maHtml(m) {
     + (m.前に買ったので除外?.length ? `<p class="muted small">前に買ってから10営業日たっていないので外した: ${m.前に買ったので除外.map((x) => stockName(x.コード, x.銘柄名)).join("、")}</p>` : "")
     + `<p class="muted small">${md(m.判定日)}の${esc(m.判定時刻)}に、安値が75日線の±1%以内・実体の下端が75日線以上(ヒゲだけでタッチ)・下ヒゲが値幅の1/2以上・現在値6,000円以下なら、引け(引成)で現物を買い、${fmt(m.持つ営業日, 0)}営業日後の引けで売る(${md(m.判定日)}に買えば${md(m.売る日)}売り)。タッチの目安は、今日と同じ終値なら、の75日線の±1%。買った・持っている銘柄は自動売買の記録(${esc(m.保有の更新 || "まだなし")})。過去の検証(2022/8〜2026/11)では243回・20日後 平均+3.39%・中央値+3.00%・勝率63%。</p>`
     + `<p class="muted small">条件: ${esc(m.条件)}。</p>`;
+}
+
+// 下で買う(2026-12-28 追加): 窓上げ後の安値割れ×3日-10%×出来高細りの合図から、-5%(A)・-10%(B)の指値で買い、A は+5%・B は割った安値で売る
+function shitaHtml(m) {
+  if (!m) return `<div class="empty">次の夜の収集から表示されます。</div>`;
+  const yen = (v) => (isNum(v) ? v.toLocaleString("ja-JP", { maximumFractionDigits: 1 }) : "—");
+  const man = (v) => (isNum(v) ? `${v > 0 ? "+" : ""}${Math.round(v).toLocaleString("ja-JP")}円` : "—");
+  const tag = (h) => (String(h) === "5" ? "A" : "B");
+  const cap = (h) => m.手法?.[h]?.上限 ?? (String(h) === "5" ? 8 : 5);
+  const owned = (h) => m.保有.filter((x) => String(x.手法) === String(h)).length;
+  const candRows = (h) => (m.候補?.[h] || []).map((x) => `<div class="row tap two"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)}</span>`
+    + `<span class="val small">指値<b>${yen(x.指値)}</b>円${x.売る値段 ? `→${yen(x.売る値段)}円で売り` : "→買値+5%で売り"} <span class="muted">前日終値${yen(x.前日終値)}(指値まで${signed((1 / x.近さ - 1) * 100, 1, "%")})・合図${md(x.合図の日)}・${md(x.指値の期限)}まで</span></span></div>`).join("");
+  const bought = m.今日買った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)} <span class="muted small">${tag(x.手法)}</span></span><span class="val small">${fmt(x.株数, 0)}株 @${yen(x.買値)} → ${yen(x.売る値段)}円で売り(${md(x.売る日)}まで)</span></div>`).join("");
+  const sold = m.今日売った.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)} <span class="muted small">${tag(x.手法)}</span></span><span class="val small">${yen(x.買値)} → ${yen(x.売値)} ${chg(x["損益率_pct"], 2)} <span class="${cls(x["損益_円"])}">${man(x["損益_円"])}</span></span></div>`).join("");
+  const hold = m.保有.map((x) => `<div class="row tap"${stockTap(x.コード, x.銘柄名)}><span class="name">${stockName(x.コード, x.銘柄名)} <span class="muted small">${tag(x.手法)}</span></span><span class="val small">${md(x.買った日)}買い ${yen(x.買値)} → 終値${yen(x.終値)} ${chg(x.損益率, 2)} <span class="muted">${yen(x.売る値段)}円で売り・${md(x.売る日)}の引けまで</span></span></div>`).join("");
+  const total = m.保有.reduce((s, x) => s + (isNum(x.損益_円) ? x.損益_円 : 0), 0);
+  const sig = m.今日の合図.map((x) => stockName(x.コード, x.銘柄名)).join("、");
+  return `<div class="sub-title">${md(m.買う日)}の指値の買い A(-5%) ${(m.候補?.["5"] || []).length}銘柄(持ち株${owned("5")}・上限${cap("5")})</div>` + (candRows("5") || `<div class="empty">なし</div>`)
+    + `<div class="sub-title">${md(m.買う日)}の指値の買い B(-10%) ${(m.候補?.["10"] || []).length}銘柄(持ち株${owned("10")}・上限${cap("10")})</div>` + (candRows("10") || `<div class="empty">なし</div>`)
+    + `<div class="sub-title">今日買った銘柄</div>` + (bought || `<div class="empty">なし</div>`)
+    + (sold ? `<div class="sub-title">今日売った銘柄</div>` + sold : "")
+    + `<div class="sub-title">持っている銘柄${m.保有.length ? `(${m.保有.length}銘柄・含み損益 <span class="${cls(total)}">${man(total)}</span>)` : ""}</div>` + (hold || `<div class="empty">なし</div>`)
+    + (sig ? `<p class="muted small">今日出た合図: ${sig}</p>` : "")
+    + `<p class="muted small">候補は指値に近い順。持ち株と注文を合わせて A は${cap("5")}つ・B は${cap("10")}つまで、上から買う(マクロが確かめる)。同じ合図で A と B の両方に届いたら両方買う。2027/1/4 の朝から自動売買。買った・持っている銘柄は自動売買の記録(${esc(m.保有の更新 || "まだなし")})。過去の検証: A(-5%で買い→+5%で売り) 2022〜26年 259回 平均+2.66%(t5.2)・2010〜21年 455回 +3.53%(t3.9)、B(-10%で買い→割った安値で売り) 144回 +4.64%(t1.9)・225回 +5.37%(t2.4)。損切りなし。</p>`
+    + `<p class="muted small">合図: ${esc(m.条件)}。買い方: ${esc(m.買い方)}。売り方: ${esc(m.売り方)}。</p>`;
 }
 
 // 日帰り空売り: 前日ストップ高×高値から30%以上下×6,000円以下を、翌朝の寄りが+2%以上(ストップ高でない)ならいちにち信用で売り、大引けで買い戻す(手で注文)
@@ -734,6 +764,7 @@ function renderEvening() {
     card("明日の買い候補(決算後急落)", buyHtml(e.明日の買い_決算), e.明日の買い_決算 ? `${e.明日の買い_決算.一覧.length}銘柄` : ""),
     card("上方修正の先回り(引けで買い)", upHtml(e.上方修正の先回り), e.上方修正の先回り ? `${e.上方修正の先回り.一覧.length}銘柄` : ""),
     card("75日線タッチ(引けで買い)", maHtml(e["75日線タッチ"]), e["75日線タッチ"] ? `保有${e["75日線タッチ"].保有.length}銘柄` : ""),
+    card("下で買う(-5%・-10%の指値)", shitaHtml(e.下で買う), e.下で買う ? `候補${(e.下で買う.候補?.["5"] || []).length + (e.下で買う.候補?.["10"] || []).length}・保有${e.下で買う.保有.length}銘柄` : ""),
     card("出来高水準の増加(3日以上)", volLevelHtml(e.出来高水準の増加), e.出来高水準の増加 ? `${e.出来高水準の増加.一覧.length}銘柄` : ""),
     card("指数", quoteRows(idx), e.対象日 ? dayLabel(e.対象日) : ""),
     card("地合い(東証全体)", breadth),
